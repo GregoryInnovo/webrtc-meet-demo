@@ -5,6 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "bun run server.ts",
-    "start": "bun run server.ts"
+    "start": "bun run server.ts",
+    "install:browser": "bunx playwright install chromium"
+  },
+  "dependencies": {
+    "playwright": "^1.52.0"
   }
 }

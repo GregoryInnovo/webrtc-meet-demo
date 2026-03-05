@@ -5,6 +5,20 @@ const joinBtn = document.getElementById("join-btn");
 const leaveBtn = document.getElementById("leave-btn");
 const nameInput = document.getElementById("name-input");
 const roomInput = document.getElementById("room-input");
+const googleMeetForm = document.getElementById("google-meet-form");
+const googleMeetInput = document.getElementById("google-meet-input");
+const headlessForm = document.getElementById("headless-form");
+const headlessMeetInput = document.getElementById("headless-meet-input");
+const headlessNameInput = document.getElementById("headless-name-input");
+const headlessModeInput = document.getElementById("headless-mode-input");
+const headlessStealthInput = document.getElementById("headless-stealth-input");
+const headlessChannelInput = document.getElementById("headless-channel-input");
+const headlessJoinBtn = document.getElementById("headless-join-btn");
+const headlessLeaveBtn = document.getElementById("headless-leave-btn");
+const headlessRefreshBtn = document.getElementById("headless-refresh-btn");
+const headlessClearLogsBtn = document.getElementById("headless-clear-logs-btn");
+const headlessStatusEl = document.getElementById("headless-status");
+const headlessLogsEl = document.getElementById("headless-logs");
 const statusEl = document.getElementById("status");
 const roomLabel = document.getElementById("room-label");
 const participantLabel = document.getElementById("participant-label");
@@ -24,6 +38,8 @@ let myClientId = "";
 let activeRoom = "";
 let signalingTransport = "none";
 let pollLoopTimer = 0;
+let headlessPollTimer = 0;
+let headlessLogsCursor = 0;
 let isResetting = false;
 
 nameInput.value = `Guest-${Math.floor(Math.random() * 900 + 100)}`;
@@ -34,16 +50,65 @@ joinForm.addEventListener("submit", (event) => {
   void joinCall();
 });
 
+googleMeetForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  openGoogleMeetFromInput();
+});
+
+if (headlessForm) {
+  headlessForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void startHeadlessBot();
+  });
+}
+
+if (headlessLeaveBtn) {
+  headlessLeaveBtn.addEventListener("click", () => {
+    void stopHeadlessBot();
+  });
+}
+
+if (headlessRefreshBtn) {
+  headlessRefreshBtn.addEventListener("click", () => {
+    void refreshHeadlessState();
+    void refreshHeadlessLogs();
+  });
+}
+
+if (headlessClearLogsBtn) {
+  headlessClearLogsBtn.addEventListener("click", () => {
+    void clearHeadlessLogs();
+  });
+}
+
+if (headlessStatusEl) {
+  void refreshHeadlessState();
+  void refreshHeadlessLogs();
+  headlessPollTimer = window.setInterval(() => {
+    void refreshHeadlessState();
+    void refreshHeadlessLogs();
+  }, 4_000);
+}
+
 leaveBtn.addEventListener("click", () => {
   void resetSession("Left call.");
 });
 
 window.addEventListener("beforeunload", () => {
+  if (headlessPollTimer) {
+    clearInterval(headlessPollTimer);
+  }
   void resetSession("");
 });
 
 async function joinCall() {
   if (ws || localStream || signalingTransport !== "none") {
+    return;
+  }
+
+  const manualMeetUrl = normalizeGoogleMeetUrl(roomInput.value, { allowCompactCode: false });
+  if (manualMeetUrl) {
+    openGoogleMeetUrl(manualMeetUrl);
     return;
   }
 
@@ -86,6 +151,245 @@ async function joinCall() {
     console.error(error);
     await resetSession("Could not connect to signaling server.");
   }
+}
+
+function openGoogleMeetFromInput() {
+  const meetUrl = normalizeGoogleMeetUrl(googleMeetInput.value, { allowCompactCode: true });
+  openGoogleMeetUrl(meetUrl);
+}
+
+function openGoogleMeetUrl(meetUrl) {
+  if (!meetUrl) {
+    setStatus("Enter a valid Google Meet link or code.");
+    return;
+  }
+
+  const win = window.open(meetUrl, "_blank", "noopener,noreferrer");
+  if (!win) {
+    setStatus("Popup blocked. Allow popups and try again.");
+    return;
+  }
+
+  setStatus(`Opening ${meetUrl}`);
+}
+
+async function startHeadlessBot() {
+  const rawTarget = (headlessMeetInput?.value || roomInput.value || "").trim();
+  const meetingUrl = normalizeGoogleMeetUrl(rawTarget, { allowCompactCode: true });
+  if (!meetingUrl) {
+    setHeadlessStatus("Enter a valid Meet link or code.");
+    return;
+  }
+
+  const displayName = (headlessNameInput?.value || nameInput.value || "").trim();
+  const headless = Boolean(headlessModeInput?.checked ?? true);
+  const stealth = Boolean(headlessStealthInput?.checked ?? true);
+  const channel = (headlessChannelInput?.value || "").trim().toLowerCase();
+
+  setHeadlessButtonsDisabled(true);
+  setHeadlessStatus("Starting bot...");
+
+  try {
+    const res = await fetch("/api/headless/join", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({
+        meetingUrl,
+        displayName,
+        headless,
+        stealth,
+        channel
+      })
+    });
+
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || !payload.ok) {
+      throw new Error(payload.error || `Failed to start bot (${res.status}).`);
+    }
+
+    renderHeadlessState(payload.state);
+    await refreshHeadlessLogs();
+  } catch (error) {
+    setHeadlessStatus(`Bot error: ${toErrorMessage(error)}`);
+    await refreshHeadlessLogs();
+  } finally {
+    setHeadlessButtonsDisabled(false);
+  }
+}
+
+async function stopHeadlessBot() {
+  setHeadlessButtonsDisabled(true);
+  setHeadlessStatus("Stopping bot...");
+
+  try {
+    const res = await fetch("/api/headless/leave", {
+      method: "POST"
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || !payload.ok) {
+      throw new Error(payload.error || `Failed to stop bot (${res.status}).`);
+    }
+    renderHeadlessState(payload.state);
+    await refreshHeadlessLogs();
+  } catch (error) {
+    setHeadlessStatus(`Bot stop error: ${toErrorMessage(error)}`);
+    await refreshHeadlessLogs();
+  } finally {
+    setHeadlessButtonsDisabled(false);
+  }
+}
+
+async function refreshHeadlessState() {
+  if (!headlessStatusEl) {
+    return;
+  }
+
+  try {
+    const res = await fetch("/api/headless/state", { cache: "no-store" });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || !payload.ok) {
+      throw new Error(payload.error || `State error (${res.status}).`);
+    }
+    renderHeadlessState(payload.state);
+  } catch (error) {
+    setHeadlessStatus(`State error: ${toErrorMessage(error)}`);
+  }
+}
+
+function renderHeadlessState(state) {
+  if (!state) {
+    return;
+  }
+
+  if (state.status === "idle") {
+    setHeadlessStatus("Bot idle.");
+    return;
+  }
+
+  if (state.status === "starting") {
+    setHeadlessStatus(`Bot starting: ${state.meetingUrl || "-"}`);
+    return;
+  }
+
+  if (state.status === "joined") {
+    const mode = state.headless ? "headless" : "headed";
+    setHeadlessStatus(`Bot joined ${state.meetingUrl || "-"} (${mode}).`);
+    return;
+  }
+
+  if (state.status === "error") {
+    setHeadlessStatus(`Bot error: ${state.lastError || "unknown"}`);
+    return;
+  }
+
+  setHeadlessStatus("Bot state unknown.");
+}
+
+function setHeadlessButtonsDisabled(disabled) {
+  if (headlessJoinBtn) {
+    headlessJoinBtn.disabled = disabled;
+  }
+  if (headlessLeaveBtn) {
+    headlessLeaveBtn.disabled = disabled;
+  }
+  if (headlessRefreshBtn) {
+    headlessRefreshBtn.disabled = disabled;
+  }
+}
+
+function setHeadlessStatus(text) {
+  if (headlessStatusEl) {
+    headlessStatusEl.textContent = text;
+  }
+}
+
+async function refreshHeadlessLogs() {
+  if (!headlessLogsEl) {
+    return;
+  }
+
+  try {
+    const res = await fetch(`/api/headless/logs?after=${encodeURIComponent(headlessLogsCursor)}&limit=120`, {
+      cache: "no-store"
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || !payload.ok) {
+      throw new Error(payload.error || `Logs error (${res.status}).`);
+    }
+
+    const nextCursor = Number(payload.cursor ?? 0);
+    if (Number.isFinite(nextCursor) && nextCursor < headlessLogsCursor) {
+      headlessLogsCursor = 0;
+      headlessLogsEl.textContent = "Log stream restarted.";
+    }
+
+    const logs = Array.isArray(payload.logs) ? payload.logs : [];
+    if (logs.length > 0) {
+      if (headlessLogsEl.textContent === "No logs yet." || headlessLogsEl.textContent === "Log stream restarted.") {
+        headlessLogsEl.textContent = "";
+      }
+
+      for (const entry of logs) {
+        headlessLogsEl.textContent += `${formatLogEntry(entry)}\n`;
+      }
+      headlessLogsCursor = Number.isFinite(nextCursor) ? nextCursor : headlessLogsCursor;
+
+      trimLogOutput();
+      headlessLogsEl.scrollTop = headlessLogsEl.scrollHeight;
+    } else if (!headlessLogsEl.textContent || headlessLogsEl.textContent.trim() === "") {
+      headlessLogsEl.textContent = "No logs yet.";
+    }
+  } catch (error) {
+    if (!headlessLogsEl.textContent || headlessLogsEl.textContent.trim() === "") {
+      headlessLogsEl.textContent = "Could not fetch logs yet.";
+    }
+    console.warn("Headless logs fetch failed:", error);
+  }
+}
+
+async function clearHeadlessLogs() {
+  if (!headlessLogsEl) {
+    return;
+  }
+
+  try {
+    const res = await fetch("/api/headless/logs/clear", {
+      method: "POST"
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || !payload.ok) {
+      throw new Error(payload.error || `Could not clear logs (${res.status}).`);
+    }
+
+    headlessLogsCursor = Number(payload.cursor ?? 0);
+    headlessLogsEl.textContent = "No logs yet.";
+    await refreshHeadlessLogs();
+  } catch (error) {
+    setHeadlessStatus(`Log clear error: ${toErrorMessage(error)}`);
+  }
+}
+
+function formatLogEntry(entry) {
+  const id = Number(entry?.id ?? 0);
+  const at = typeof entry?.at === "string" ? entry.at : "";
+  const level = String(entry?.level ?? "info").toUpperCase();
+  const message = String(entry?.message ?? "");
+  const shortTime = at ? at.replace("T", " ").replace("Z", " UTC") : "-";
+  return `#${id} [${level}] ${shortTime} ${message}`;
+}
+
+function trimLogOutput() {
+  if (!headlessLogsEl) {
+    return;
+  }
+  const lines = headlessLogsEl.textContent.split("\n");
+  const maxLines = 300;
+  if (lines.length <= maxLines) {
+    return;
+  }
+  headlessLogsEl.textContent = lines.slice(lines.length - maxLines).join("\n");
 }
 
 async function connectSignaling(room, name) {
@@ -614,6 +918,57 @@ function sanitizeName(value) {
     .replace(/[^a-zA-Z0-9 _-]/g, "")
     .slice(0, 24);
   return cleaned || `Guest-${Math.floor(Math.random() * 900 + 100)}`;
+}
+
+function normalizeGoogleMeetUrl(value, options = { allowCompactCode: true }) {
+  const raw = (value || "").trim();
+  if (!raw) {
+    return "";
+  }
+
+  const extractedCode = extractMeetCode(raw, options.allowCompactCode);
+  if (extractedCode) {
+    return `https://meet.google.com/${extractedCode}`;
+  }
+
+  try {
+    const parsed = new URL(raw.startsWith("http") ? raw : `https://${raw}`);
+    if (parsed.hostname !== "meet.google.com") {
+      return "";
+    }
+    if (!parsed.pathname || parsed.pathname === "/") {
+      return "";
+    }
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+}
+
+function extractMeetCode(value, allowCompactCode = true) {
+  const lower = value.toLowerCase();
+  const withDashes = lower.match(/([a-z0-9]{3}-[a-z0-9]{4}-[a-z0-9]{3})/);
+  if (withDashes?.[1]) {
+    return withDashes[1];
+  }
+
+  if (!allowCompactCode) {
+    return "";
+  }
+
+  const clean = lower.replace(/[^a-z0-9]/g, "");
+  if (clean.length === 10) {
+    return `${clean.slice(0, 3)}-${clean.slice(3, 7)}-${clean.slice(7, 10)}`;
+  }
+
+  return "";
+}
+
+function toErrorMessage(error) {
+  if (error && typeof error === "object" && "message" in error) {
+    return String(error.message);
+  }
+  return String(error || "Unknown error");
 }
 
 function makeRoomCode() {

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { HeadlessMeetController, normalizeGoogleMeetUrl } from "./headlessMeetController";
 
 type Peer = {
   id: string;
@@ -41,7 +42,22 @@ type SocketData = {
   clientId: string;
 };
 
+type HeadlessLogLevel = "info" | "warn" | "error";
+
+type HeadlessLogEntry = {
+  id: number;
+  at: string;
+  level: HeadlessLogLevel;
+  message: string;
+};
+
 const rooms = new Map<string, Map<string, ClientInfo>>();
+const HEADLESS_LOG_LIMIT = 500;
+const headlessLogs: HeadlessLogEntry[] = [];
+let headlessLogCursor = 0;
+const headlessMeetController = new HeadlessMeetController((level, message) => {
+  pushHeadlessLog(level, message);
+});
 
 const publicDir = `${import.meta.dir}/public`;
 
@@ -58,6 +74,7 @@ const POLLING_CLIENT_MAX_IDLE_MS = 45_000;
 export function startServer() {
   return Bun.serve<SocketData>({
     port,
+    idleTimeout: 120,
     async fetch(req, serverInstance) {
       const url = new URL(req.url);
 
@@ -185,6 +202,102 @@ export function startServer() {
           removeClient(roomId, clientId);
         }
         return json({ ok: true });
+      }
+
+      if (url.pathname === "/api/headless/state" && req.method === "GET") {
+        return json({
+          ok: true,
+          state: headlessMeetController.getState()
+        });
+      }
+
+      if (url.pathname === "/api/headless/logs" && req.method === "GET") {
+        const after = Number(url.searchParams.get("after") ?? "0");
+        const limitRaw = Number(url.searchParams.get("limit") ?? "80");
+        const limit = Number.isFinite(limitRaw)
+          ? Math.min(Math.max(Math.floor(limitRaw), 1), 200)
+          : 80;
+
+        const logs = headlessLogs.filter((entry) => entry.id > (Number.isFinite(after) ? after : 0)).slice(-limit);
+        return json({
+          ok: true,
+          logs,
+          cursor: headlessLogCursor
+        });
+      }
+
+      if (url.pathname === "/api/headless/logs/clear" && req.method === "POST") {
+        headlessLogs.splice(0, headlessLogs.length);
+        pushHeadlessLog("info", "Headless logs cleared.");
+        return json({
+          ok: true,
+          cursor: headlessLogCursor
+        });
+      }
+
+      if (url.pathname === "/api/headless/join" && req.method === "POST") {
+        const body = await safeJsonBody(req);
+        const meetingTarget = String(
+          (body as { meetingUrl?: string; meetingCode?: string; code?: string; url?: string })?.meetingUrl ??
+            (body as { meetingCode?: string })?.meetingCode ??
+            (body as { code?: string })?.code ??
+            (body as { url?: string })?.url ??
+            ""
+        );
+
+        let meetingUrl = "";
+        try {
+          meetingUrl = normalizeGoogleMeetUrl(meetingTarget);
+        } catch (error) {
+          pushHeadlessLog("warn", `Rejected headless join request: ${toErrorMessage(error)}`);
+          return json(
+            {
+              ok: false,
+              error: toErrorMessage(error)
+            },
+            400
+          );
+        }
+
+        const displayName = String((body as { displayName?: string })?.displayName ?? "");
+        const headless = toBoolean((body as { headless?: unknown })?.headless, true);
+        const stealth = toBoolean((body as { stealth?: unknown })?.stealth, true);
+        const channel = String((body as { channel?: string })?.channel ?? "");
+        pushHeadlessLog(
+          "info",
+          `Headless join requested for ${meetingUrl} (headless=${headless}, stealth=${stealth}, channel=${channel || "default"}, name=${displayName || "none"}).`
+        );
+
+        try {
+          const state = await headlessMeetController.join({
+            meetingUrl,
+            displayName,
+            headless,
+            stealth,
+            channel
+          });
+          pushHeadlessLog("info", "Headless join endpoint completed successfully.");
+          return json({ ok: true, state });
+        } catch (error) {
+          pushHeadlessLog("error", `Headless join endpoint failed: ${toErrorMessage(error)}`);
+          return json(
+            {
+              ok: false,
+              error: toErrorMessage(error),
+              state: headlessMeetController.getState()
+            },
+            500
+          );
+        }
+      }
+
+      if (url.pathname === "/api/headless/leave" && req.method === "POST") {
+        pushHeadlessLog("info", "Headless leave requested.");
+        const state = await headlessMeetController.leave();
+        return json({
+          ok: true,
+          state
+        });
       }
 
       const path = staticFiles[url.pathname];
@@ -385,4 +498,43 @@ function sanitizeName(value: string | null) {
 
 function sanitizeClientId(value: string | null) {
   return (value ?? "").trim().replace(/[^a-zA-Z0-9-]/g, "").slice(0, 64);
+}
+
+function toBoolean(value: unknown, fallback: boolean) {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === "true" || normalized === "1") {
+      return true;
+    }
+    if (normalized === "false" || normalized === "0") {
+      return false;
+    }
+  }
+  return fallback;
+}
+
+function toErrorMessage(error: unknown) {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  return String(error ?? "Unknown error");
+}
+
+function pushHeadlessLog(level: HeadlessLogLevel, message: string) {
+  const entry: HeadlessLogEntry = {
+    id: ++headlessLogCursor,
+    at: new Date().toISOString(),
+    level,
+    message
+  };
+  headlessLogs.push(entry);
+  if (headlessLogs.length > HEADLESS_LOG_LIMIT) {
+    headlessLogs.splice(0, headlessLogs.length - HEADLESS_LOG_LIMIT);
+  }
+
+  const method = level === "error" ? "error" : level === "warn" ? "warn" : "log";
+  console[method](`[headless:${level}] ${entry.at} ${entry.message}`);
 }

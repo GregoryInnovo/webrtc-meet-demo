@@ -16,11 +16,69 @@
           <label for="name-input">Display name</label>
           <input id="name-input" maxlength="24" required />
 
-          <label for="room-input">Room code</label>
-          <input id="room-input" maxlength="32" required />
+          <label for="room-input">Room code (or Google Meet code/link)</label>
+          <input id="room-input" maxlength="120" required />
 
           <button id="join-btn" type="submit">Join call</button>
         </form>
+
+        <section class="meet-bridge">
+          <h3>Join Google Meet</h3>
+          <p class="meet-note">Paste a Meet link or code (example: <code>zjz-xbrz-voj</code>).</p>
+          <form id="google-meet-form" class="join-form">
+            <label for="google-meet-input">Meet link or code</label>
+            <input
+              id="google-meet-input"
+              placeholder="https://meet.google.com/zjz-xbrz-voj"
+              maxlength="120"
+              required
+            />
+            <button id="google-meet-btn" type="submit">Open Google Meet</button>
+          </form>
+        </section>
+
+        <section class="headless-panel">
+          <h3>Headless Meet Bot (localhost)</h3>
+          <p class="meet-note">
+            Controls a local Playwright bot from this page. Use headed mode once for Google sign-in if needed.
+          </p>
+          <form id="headless-form" class="join-form">
+            <label for="headless-meet-input">Meet link or code</label>
+            <input id="headless-meet-input" placeholder="zjz-xbrz-voj" maxlength="120" required />
+
+            <label for="headless-name-input">Bot display name (optional)</label>
+            <input id="headless-name-input" maxlength="24" placeholder="Meet Bot" />
+
+            <label for="headless-mode-input" class="inline-check">
+              <input id="headless-mode-input" type="checkbox" checked />
+              Run browser in headless mode
+            </label>
+
+            <label for="headless-stealth-input" class="inline-check">
+              <input id="headless-stealth-input" type="checkbox" checked />
+              Use stealth anti-detection mode
+            </label>
+
+            <label for="headless-channel-input">Browser channel</label>
+            <select id="headless-channel-input">
+              <option value="">Auto (chrome -> chromium)</option>
+              <option value="chrome">Chrome stable</option>
+              <option value="chromium">Bundled Chromium</option>
+            </select>
+
+            <div class="button-row">
+              <button id="headless-join-btn" type="submit">Start bot</button>
+              <button id="headless-leave-btn" type="button">Stop bot</button>
+              <button id="headless-refresh-btn" type="button">Refresh state</button>
+            </div>
+          </form>
+          <p id="headless-status" class="status-inline">Bot idle.</p>
+          <div class="log-toolbar">
+            <strong>Bot logs</strong>
+            <button id="headless-clear-logs-btn" type="button">Clear logs</button>
+          </div>
+          <pre id="headless-logs" class="log-output">No logs yet.</pre>
+        </section>
 
         <p id="status" class="status">Ready.</p>
       </section>
