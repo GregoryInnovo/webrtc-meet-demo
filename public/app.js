@@ -3,6 +3,9 @@ const callScreen = document.getElementById("call-screen");
 const joinForm = document.getElementById("join-form");
 const joinBtn = document.getElementById("join-btn");
 const leaveBtn = document.getElementById("leave-btn");
+const muteBtn = document.getElementById("mute-btn");
+const cameraBtn = document.getElementById("camera-btn");
+const screenBtn = document.getElementById("screen-btn");
 const nameInput = document.getElementById("name-input");
 const roomInput = document.getElementById("room-input");
 const statusEl = document.getElementById("status");
@@ -10,6 +13,9 @@ const roomLabel = document.getElementById("room-label");
 const participantLabel = document.getElementById("participant-label");
 const localVideo = document.getElementById("local-video");
 const remoteGrid = document.getElementById("remote-grid");
+const chatForm = document.getElementById("chat-form");
+const chatInput = document.getElementById("chat-input");
+const chatMessages = document.getElementById("chat-messages");
 
 const rtcConfig = {
   iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }]
@@ -20,14 +26,23 @@ const peerNames = new Map();
 
 let ws = null;
 let localStream = null;
+let cameraTrack = null;
+let micTrack = null;
+let screenTrack = null;
+let activeVideoTrack = null;
 let myClientId = "";
+let myName = "";
 let activeRoom = "";
 let signalingTransport = "none";
 let pollLoopTimer = 0;
 let isResetting = false;
+let isMicMuted = false;
+let isCameraBlocked = false;
+let isScreenSharing = false;
 
 nameInput.value = `Guest-${Math.floor(Math.random() * 900 + 100)}`;
 roomInput.value = sanitizeRoom(window.location.hash.slice(1)) || makeRoomCode();
+updateMediaButtons();
 
 joinForm.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -36,6 +51,23 @@ joinForm.addEventListener("submit", (event) => {
 
 leaveBtn.addEventListener("click", () => {
   void resetSession("Left call.");
+});
+
+muteBtn.addEventListener("click", () => {
+  toggleMic();
+});
+
+cameraBtn.addEventListener("click", () => {
+  toggleCamera();
+});
+
+screenBtn.addEventListener("click", () => {
+  void toggleScreenShare();
+});
+
+chatForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void handleChatSubmit();
 });
 
 window.addEventListener("beforeunload", () => {
@@ -58,26 +90,48 @@ async function joinCall() {
   roomInput.value = room;
   nameInput.value = name;
   activeRoom = room;
+  myName = name;
 
   joinBtn.disabled = true;
   joinBtn.textContent = "Joining...";
   setStatus("Requesting camera and microphone...");
 
   try {
-    localStream = await navigator.mediaDevices.getUserMedia({
+    const media = await navigator.mediaDevices.getUserMedia({
       video: true,
       audio: true
     });
+
+    cameraTrack = media.getVideoTracks()[0] || null;
+    micTrack = media.getAudioTracks()[0] || null;
+    activeVideoTrack = cameraTrack;
+
+    localStream = new MediaStream();
+    if (micTrack) {
+      localStream.addTrack(micTrack);
+    }
+    if (activeVideoTrack) {
+      localStream.addTrack(activeVideoTrack);
+    }
+
+    isMicMuted = false;
+    isCameraBlocked = false;
+    isScreenSharing = false;
+    applyTrackStates();
+    updateMediaButtons();
+
+    localVideo.srcObject = localStream;
   } catch (error) {
     console.error(error);
     setStatus("Camera/mic permission denied.");
     restoreJoinButton();
     activeRoom = "";
+    myName = "";
     return;
   }
 
-  localVideo.srcObject = localStream;
   roomLabel.textContent = room;
+  clearChat();
   window.location.hash = room;
 
   try {
@@ -253,6 +307,7 @@ async function handleServerMessage(payload) {
     }
 
     updateParticipantCount();
+    updateMediaButtons();
     return;
   }
 
@@ -278,6 +333,20 @@ async function handleServerMessage(payload) {
 
   if (payload.type === "signal" && payload.from && payload.signal) {
     await handleSignal(payload.from, payload.signal);
+    return;
+  }
+
+  if (payload.type === "chat" && payload.text) {
+    const senderName = sanitizeName(payload.name || peerNames.get(payload.from) || "Participant");
+    if (payload.from) {
+      peerNames.set(payload.from, senderName);
+    }
+    appendChatMessage({
+      name: senderName,
+      text: payload.text,
+      isMine: false,
+      sentAt: payload.sentAt
+    });
   }
 }
 
@@ -478,6 +547,88 @@ async function sendSignal(target, signal) {
   }
 }
 
+async function sendChat(text) {
+  if (signalingTransport === "ws") {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      throw new Error("WebSocket is not open for chat.");
+    }
+
+    ws.send(
+      JSON.stringify({
+        type: "chat",
+        text
+      })
+    );
+    return;
+  }
+
+  if (signalingTransport === "poll") {
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({
+        roomId: activeRoom,
+        from: myClientId,
+        text
+      })
+    });
+    if (!res.ok) {
+      throw new Error(`Polling chat failed with status ${res.status}.`);
+    }
+  }
+}
+
+async function handleChatSubmit() {
+  if (!activeRoom || !myClientId) {
+    return;
+  }
+
+  const text = sanitizeChatText(chatInput.value);
+  if (!text) {
+    return;
+  }
+
+  chatInput.value = "";
+
+  appendChatMessage({
+    name: myName || "You",
+    text,
+    isMine: true,
+    sentAt: Date.now()
+  });
+
+  try {
+    await sendChat(text);
+  } catch (error) {
+    console.error(error);
+    setStatus("Could not send message.");
+  }
+}
+
+function appendChatMessage({ name, text, isMine, sentAt }) {
+  const container = document.createElement("article");
+  container.className = `chat-message ${isMine ? "mine" : "remote"}`;
+
+  const meta = document.createElement("span");
+  meta.className = "chat-meta";
+  meta.textContent = `${isMine ? "You" : name} • ${formatTime(sentAt)}`;
+
+  const body = document.createElement("p");
+  body.textContent = text;
+
+  container.appendChild(meta);
+  container.appendChild(body);
+
+  chatMessages.appendChild(container);
+  chatMessages.scrollTop = chatMessages.scrollHeight;
+}
+
+function clearChat() {
+  chatMessages.textContent = "";
+}
+
 function createRemoteTile(peerId, name, stream) {
   const container = document.createElement("div");
   container.className = "remote-tile";
@@ -509,6 +660,178 @@ function removePeer(peerId) {
   peer.pc.close();
   peer.container.remove();
   peers.delete(peerId);
+}
+
+function toggleMic() {
+  if (!micTrack) {
+    return;
+  }
+
+  isMicMuted = !isMicMuted;
+  micTrack.enabled = !isMicMuted;
+  updateMediaButtons();
+  setStatus(isMicMuted ? "Microphone muted." : "Microphone unmuted.");
+}
+
+function toggleCamera() {
+  if (!activeVideoTrack) {
+    return;
+  }
+
+  isCameraBlocked = !isCameraBlocked;
+  activeVideoTrack.enabled = !isCameraBlocked;
+  updateMediaButtons();
+  setStatus(isCameraBlocked ? "Camera blocked." : "Camera enabled.");
+}
+
+async function toggleScreenShare() {
+  if (isScreenSharing) {
+    await stopScreenShare(true);
+    return;
+  }
+
+  await startScreenShare();
+}
+
+async function startScreenShare() {
+  if (!localStream) {
+    return;
+  }
+
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    setStatus("Screen sharing is not supported in this browser.");
+    return;
+  }
+
+  try {
+    const displayStream = await navigator.mediaDevices.getDisplayMedia({
+      video: true,
+      audio: false
+    });
+
+    const nextScreenTrack = displayStream.getVideoTracks()[0] || null;
+    if (!nextScreenTrack) {
+      setStatus("Could not capture screen.");
+      return;
+    }
+
+    screenTrack = nextScreenTrack;
+    screenTrack.onended = () => {
+      void stopScreenShare(true);
+    };
+
+    isScreenSharing = true;
+    await switchOutgoingVideoTrack(screenTrack);
+    updateMediaButtons();
+    setStatus("Screen sharing started.");
+  } catch (error) {
+    if (error && error.name === "NotAllowedError") {
+      setStatus("Screen sharing was canceled.");
+      return;
+    }
+    console.error(error);
+    setStatus("Could not start screen sharing.");
+  }
+}
+
+async function stopScreenShare(showStatus) {
+  if (!screenTrack && !isScreenSharing) {
+    return;
+  }
+
+  const previousTrack = screenTrack;
+  screenTrack = null;
+  isScreenSharing = false;
+
+  if (previousTrack) {
+    previousTrack.onended = null;
+    if (previousTrack.readyState !== "ended") {
+      previousTrack.stop();
+    }
+  }
+
+  await switchOutgoingVideoTrack(cameraTrack);
+  updateMediaButtons();
+
+  if (showStatus) {
+    setStatus("Screen sharing stopped.");
+  }
+}
+
+async function switchOutgoingVideoTrack(nextTrack) {
+  if (!localStream) {
+    return;
+  }
+
+  const currentTrack = activeVideoTrack;
+  if (currentTrack && currentTrack !== nextTrack) {
+    localStream.removeTrack(currentTrack);
+  }
+
+  activeVideoTrack = nextTrack || null;
+
+  if (nextTrack) {
+    const exists = localStream.getVideoTracks().some((track) => track.id === nextTrack.id);
+    if (!exists) {
+      localStream.addTrack(nextTrack);
+    }
+    nextTrack.enabled = !isCameraBlocked;
+  }
+
+  const updates = [];
+  for (const peer of peers.values()) {
+    const videoSender = peer.pc
+      .getSenders()
+      .find((sender) => sender.track && sender.track.kind === "video");
+
+    if (videoSender) {
+      updates.push(videoSender.replaceTrack(nextTrack || null));
+      continue;
+    }
+
+    if (nextTrack) {
+      peer.pc.addTrack(nextTrack, localStream);
+    }
+  }
+
+  if (updates.length > 0) {
+    try {
+      await Promise.all(updates);
+    } catch (error) {
+      console.error(error);
+      setStatus("Could not switch video source for all participants.");
+    }
+  }
+
+  localVideo.srcObject = localStream;
+}
+
+function applyTrackStates() {
+  if (micTrack) {
+    micTrack.enabled = !isMicMuted;
+  }
+
+  if (activeVideoTrack) {
+    activeVideoTrack.enabled = !isCameraBlocked;
+  }
+}
+
+function updateMediaButtons() {
+  const connected = Boolean(localStream && activeRoom);
+
+  muteBtn.textContent = isMicMuted ? "Unmute mic" : "Mute mic";
+  muteBtn.classList.toggle("active", isMicMuted);
+  muteBtn.disabled = !connected || !micTrack;
+
+  cameraBtn.textContent = isCameraBlocked ? "Turn on camera" : "Turn off camera";
+  cameraBtn.classList.toggle("active", isCameraBlocked);
+  cameraBtn.disabled = !connected || !activeVideoTrack;
+
+  screenBtn.textContent = isScreenSharing ? "Stop sharing" : "Share screen";
+  screenBtn.classList.toggle("active", isScreenSharing);
+  screenBtn.disabled = !connected || (!cameraTrack && !isScreenSharing);
+
+  chatInput.disabled = !connected;
 }
 
 async function resetSession(statusMessage) {
@@ -557,18 +880,40 @@ async function resetSession(statusMessage) {
   }
   peerNames.clear();
 
+  if (screenTrack) {
+    screenTrack.onended = null;
+    if (screenTrack.readyState !== "ended") {
+      screenTrack.stop();
+    }
+  }
+
   if (localStream) {
     localStream.getTracks().forEach((track) => track.stop());
     localStream = null;
   }
 
+  if (cameraTrack && cameraTrack.readyState !== "ended") {
+    cameraTrack.stop();
+  }
+
+  cameraTrack = null;
+  micTrack = null;
+  screenTrack = null;
+  activeVideoTrack = null;
+  isMicMuted = false;
+  isCameraBlocked = false;
+  isScreenSharing = false;
+
   localVideo.srcObject = null;
   myClientId = "";
+  myName = "";
   activeRoom = "";
 
+  clearChat();
   toggleCallUi(false);
   restoreJoinButton();
   updateParticipantCount();
+  updateMediaButtons();
   if (statusMessage) {
     setStatus(statusMessage);
   }
@@ -614,6 +959,18 @@ function sanitizeName(value) {
     .replace(/[^a-zA-Z0-9 _-]/g, "")
     .slice(0, 24);
   return cleaned || `Guest-${Math.floor(Math.random() * 900 + 100)}`;
+}
+
+function sanitizeChatText(value) {
+  return (value || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 500);
+}
+
+function formatTime(value) {
+  const date = value ? new Date(value) : new Date();
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
 function makeRoomCode() {

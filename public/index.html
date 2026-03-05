@@ -31,7 +31,12 @@
             <h2>Room: <span id="room-label"></span></h2>
             <p id="participant-label">Connected.</p>
           </div>
-          <button id="leave-btn" type="button">Leave</button>
+          <div class="call-actions">
+            <button id="mute-btn" type="button" class="secondary-btn">Mute mic</button>
+            <button id="camera-btn" type="button" class="secondary-btn">Turn off camera</button>
+            <button id="screen-btn" type="button" class="secondary-btn">Share screen</button>
+            <button id="leave-btn" type="button">Leave</button>
+          </div>
         </header>
 
         <section class="videos-layout">
@@ -43,6 +48,21 @@
           <article class="video-card">
             <h3>Participants</h3>
             <div id="remote-grid" class="remote-grid"></div>
+          </article>
+
+          <article class="video-card chat-card">
+            <h3>Chat</h3>
+            <div id="chat-messages" class="chat-messages"></div>
+
+            <form id="chat-form" class="chat-form">
+              <input
+                id="chat-input"
+                maxlength="500"
+                autocomplete="off"
+                placeholder="Write a message"
+              />
+              <button id="chat-send-btn" type="submit">Send</button>
+            </form>
           </article>
         </section>
       </section>

@@ -24,6 +24,13 @@ type ServerEvent =
       type: "signal";
       from: string;
       signal: unknown;
+    }
+  | {
+      type: "chat";
+      from: string;
+      name: string;
+      text: string;
+      sentAt: number;
     };
 
 type ClientInfo = {
@@ -151,6 +158,39 @@ export function startServer() {
         return json({ ok: true });
       }
 
+      if (url.pathname === "/api/chat" && req.method === "POST") {
+        const body = await safeJsonBody(req);
+        const roomId = sanitizeRoom((body as { roomId?: string })?.roomId ?? "");
+        const from = sanitizeClientId((body as { from?: string })?.from ?? "");
+        const text = sanitizeChatText((body as { text?: string })?.text ?? "");
+
+        if (!roomId || !from || !text) {
+          return json({ error: "Missing roomId/from/text." }, 400);
+        }
+
+        const room = rooms.get(roomId);
+        if (!room) {
+          return json({ ok: true });
+        }
+
+        const sender = room.get(from);
+        if (!sender) {
+          return json({ ok: true });
+        }
+
+        sender.lastSeenAt = Date.now();
+
+        broadcast(roomId, from, {
+          type: "chat",
+          from,
+          name: sender.name,
+          text,
+          sentAt: Date.now()
+        });
+
+        return json({ ok: true });
+      }
+
       if (url.pathname === "/api/poll" && req.method === "GET") {
         const roomId = sanitizeRoom(url.searchParams.get("room") ?? "");
         const clientId = sanitizeClientId(url.searchParams.get("clientId") ?? "");
@@ -235,26 +275,49 @@ export function startServer() {
             ? rawMessage
             : Buffer.from(rawMessage).toString("utf8");
 
-        let message: { type?: string; target?: string; signal?: unknown };
+        let message: {
+          type?: string;
+          target?: string;
+          signal?: unknown;
+          text?: string;
+        };
         try {
           message = JSON.parse(text);
         } catch {
           return;
         }
 
-        if (message.type !== "signal" || !message.target || !message.signal) {
+        if (message.type === "signal" && message.target && message.signal) {
+          const targetClient = room.get(message.target);
+          if (!targetClient) {
+            return;
+          }
+
+          sendToClient(targetClient, {
+            type: "signal",
+            from: ws.data.clientId,
+            signal: message.signal
+          });
           return;
         }
 
-        const targetClient = room.get(message.target);
-        if (!targetClient) {
+        if (message.type !== "chat") {
           return;
         }
 
-        sendToClient(targetClient, {
-          type: "signal",
+        const chatText = sanitizeChatText(message.text ?? "");
+        if (!chatText || !sender) {
+          return;
+        }
+
+        sender.lastSeenAt = Date.now();
+
+        broadcast(ws.data.roomId, ws.data.clientId, {
+          type: "chat",
           from: ws.data.clientId,
-          signal: message.signal
+          name: sender.name,
+          text: chatText,
+          sentAt: Date.now()
         });
       },
       close(ws) {
@@ -385,4 +448,11 @@ function sanitizeName(value: string | null) {
 
 function sanitizeClientId(value: string | null) {
   return (value ?? "").trim().replace(/[^a-zA-Z0-9-]/g, "").slice(0, 64);
+}
+
+function sanitizeChatText(value: string | null | undefined) {
+  return (value ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 500);
 }

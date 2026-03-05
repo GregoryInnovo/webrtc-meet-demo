@@ -16,7 +16,7 @@ body {
 }
 
 .app-shell {
-  width: min(1080px, 100%);
+  width: min(1280px, 100%);
   padding: 1.5rem;
 }
 
@@ -70,14 +70,21 @@ button {
   font-weight: 600;
   padding: 0.72rem 1rem;
   cursor: pointer;
-  transition: transform 120ms ease, box-shadow 120ms ease;
+  transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
 }
 
 button:hover {
   transform: translateY(-1px);
 }
 
-#join-btn {
+button:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+  transform: none;
+}
+
+#join-btn,
+#chat-send-btn {
   margin-top: 0.55rem;
   background: linear-gradient(135deg, #2563eb, #0ea5e9);
   color: #fff;
@@ -86,6 +93,16 @@ button:hover {
 
 #leave-btn {
   background: #dc2626;
+  color: #fff;
+}
+
+.secondary-btn {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.secondary-btn.active {
+  background: #0f172a;
   color: #fff;
 }
 
@@ -102,7 +119,7 @@ button:hover {
 .call-header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   gap: 1rem;
   margin-bottom: 1rem;
 }
@@ -116,10 +133,18 @@ button:hover {
   margin-bottom: 0;
 }
 
+.call-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
 .videos-layout {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(240px, 1fr) minmax(320px, 1.6fr) minmax(260px, 1fr);
   gap: 1rem;
+  align-items: start;
 }
 
 .video-card {
@@ -140,6 +165,7 @@ video {
 .remote-grid {
   display: grid;
   gap: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
 }
 
 .remote-tile {
@@ -157,13 +183,91 @@ video {
   font-size: 0.75rem;
 }
 
+.chat-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 420px;
+}
+
+.chat-messages {
+  flex: 1;
+  min-height: 260px;
+  max-height: 56vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-right: 0.2rem;
+}
+
+.chat-message {
+  border-radius: 10px;
+  padding: 0.45rem 0.6rem;
+  max-width: 100%;
+  word-wrap: break-word;
+}
+
+.chat-message p {
+  margin: 0;
+}
+
+.chat-message.remote {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.chat-message.mine {
+  background: #dbeafe;
+  color: #0f172a;
+}
+
+.chat-meta {
+  display: block;
+  font-size: 0.72rem;
+  color: #334155;
+  margin-bottom: 0.2rem;
+}
+
+.chat-form {
+  margin-top: 0.8rem;
+  display: grid;
+  gap: 0.55rem;
+}
+
+#chat-send-btn {
+  margin-top: 0;
+}
+
 .hidden {
   display: none;
+}
+
+@media (max-width: 1120px) {
+  .videos-layout {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .chat-card {
+    grid-column: 1 / -1;
+  }
 }
 
 @media (max-width: 860px) {
   .videos-layout {
     grid-template-columns: 1fr;
+  }
+
+  .chat-card {
+    grid-column: auto;
+    min-height: 300px;
+  }
+
+  .call-header {
+    flex-direction: column;
+  }
+
+  .call-actions {
+    justify-content: flex-start;
   }
 
   .app-shell {
