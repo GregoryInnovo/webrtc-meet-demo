@@ -10,6 +10,7 @@ const googleMeetInput = document.getElementById("google-meet-input");
 const headlessForm = document.getElementById("headless-form");
 const headlessMeetInput = document.getElementById("headless-meet-input");
 const headlessNameInput = document.getElementById("headless-name-input");
+const headlessPresentationInput = document.getElementById("headless-presentation-input");
 const headlessModeInput = document.getElementById("headless-mode-input");
 const headlessStealthInput = document.getElementById("headless-stealth-input");
 const headlessChannelInput = document.getElementById("headless-channel-input");
@@ -182,6 +183,7 @@ async function startHeadlessBot() {
   }
 
   const displayName = (headlessNameInput?.value || nameInput.value || "").trim();
+  const presentationUrl = (headlessPresentationInput?.value || "").trim();
   const headless = Boolean(headlessModeInput?.checked ?? true);
   const stealth = Boolean(headlessStealthInput?.checked ?? true);
   const channel = (headlessChannelInput?.value || "").trim().toLowerCase();
@@ -198,6 +200,7 @@ async function startHeadlessBot() {
       body: JSON.stringify({
         meetingUrl,
         displayName,
+        presentationUrl,
         headless,
         stealth,
         channel

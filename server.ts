@@ -263,9 +263,10 @@ export function startServer() {
         const headless = toBoolean((body as { headless?: unknown })?.headless, true);
         const stealth = toBoolean((body as { stealth?: unknown })?.stealth, true);
         const channel = String((body as { channel?: string })?.channel ?? "");
+        const presentationUrl = String((body as { presentationUrl?: string })?.presentationUrl ?? "");
         pushHeadlessLog(
           "info",
-          `Headless join requested for ${meetingUrl} (headless=${headless}, stealth=${stealth}, channel=${channel || "default"}, name=${displayName || "none"}).`
+          `Headless join requested for ${meetingUrl} (headless=${headless}, stealth=${stealth}, channel=${channel || "default"}, presentation=${presentationUrl ? "yes" : "no"}, name=${displayName || "none"}).`
         );
 
         try {
@@ -274,7 +275,8 @@ export function startServer() {
             displayName,
             headless,
             stealth,
-            channel
+            channel,
+            presentationUrl
           });
           pushHeadlessLog("info", "Headless join endpoint completed successfully.");
           return json({ ok: true, state });
